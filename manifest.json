@@ -1,0 +1,33 @@
+
+{
+  "manifest_version": 3,
+  "name": "FLOW AUTO STUDIO",
+  "version": "1.0.0",
+  "description": "Automatiza la generación de imágenes por escenas en Google Flow.",
+  "permissions": [
+    "storage",
+    "downloads",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://labs.google/*",
+    "https://flow.google/*"
+  ],
+  "action": {
+    "default_title": "FLOW AUTO STUDIO",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://labs.google/fx/*",
+        "https://flow.google/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
