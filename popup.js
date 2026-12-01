@@ -14,7 +14,7 @@ const progressBar = document.getElementById("progressBar");
 let scenes = [];
 let referenceImage = null;
 
-// Convertir imagen a formato ligero
+// Comprimir imagen de referencia
 function compressImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -29,7 +29,7 @@ function compressImage(file) {
         let width = img.width;
         let height = img.height;
 
-        if (width > maxSize || height > maxSize) {
+        if (Math.max(width, height) > maxSize) {
           const scale = maxSize / Math.max(width, height);
           width = Math.round(width * scale);
           height = Math.round(height * scale);
@@ -81,23 +81,22 @@ imageInput.addEventListener("change", async () => {
       referenceImage
     });
 
-    statusText.textContent = "Imagen de referencia cargada.";
+    statusText.textContent = "Imagen de referencia guardada.";
   } catch (error) {
-    statusText.textContent = "No se pudo cargar la imagen.";
     console.error(error);
+    statusText.textContent = "Error al cargar la imagen.";
   }
 });
 
-// Reconocer escenas
+// Detectar y separar escenas
 function extractScenes(text) {
   const regex = /^\s*ESCENA\s+(\d+)\s*$/gim;
-
   const matches = [...text.matchAll(regex)];
-
   const result = [];
 
   for (let i = 0; i < matches.length; i++) {
     const start = matches[i].index + matches[i][0].length;
+
     const end = i + 1 < matches.length
       ? matches[i + 1].index
       : text.length;
@@ -140,7 +139,7 @@ processBtn.addEventListener("click", async () => {
 
   sceneList.innerHTML = "";
 
-  scenes.forEach((scene, index) => {
+  scenes.forEach(scene => {
     const item = document.createElement("div");
     item.className = "scene-item";
 
@@ -164,18 +163,8 @@ processBtn.addEventListener("click", async () => {
   progressBar.style.width = "0%";
 });
 
-// Iniciar generación
-startBtn.addEventListener("click", async () => {
-  if (scenes.length === 0) {
-    alert("Primero debes procesar tus escenas.");
-    return;
-  }
-
-  if (!referenceImage) {
-    alert("Primero debes cargar una imagen de referencia.");
-    return;
-  }
-
+// Buscar pestaña de Google Flow
+async function getFlowTab() {
   const tabs = await chrome.tabs.query({
     active: true,
     currentWindow: true
@@ -183,11 +172,33 @@ startBtn.addEventListener("click", async () => {
 
   const tab = tabs[0];
 
-  if (!tab || !tab.url ||
-      !tab.url.startsWith("https://labs.google/")) {
-    alert("Abre Google Flow en Chrome antes de iniciar.");
+  if (
+    !tab ||
+    !tab.url ||
+    !tab.url.startsWith("https://flow.google.com/")
+  ) {
+    alert("Abre Google Flow en Chrome antes de continuar.");
+    return null;
+  }
+
+  return tab;
+}
+
+// Iniciar generación
+startBtn.addEventListener("click", async () => {
+  if (scenes.length === 0) {
+    alert("Primero procesa tu lista de escenas.");
     return;
   }
+
+  if (!referenceImage) {
+    alert("Primero carga una imagen de referencia.");
+    return;
+  }
+
+  const tab = await getFlowTab();
+
+  if (!tab) return;
 
   try {
     await chrome.tabs.sendMessage(tab.id, {
@@ -196,43 +207,47 @@ startBtn.addEventListener("click", async () => {
       referenceImage
     });
 
-    statusText.textContent = "Solicitud enviada a Google Flow.";
-  } catch (error) {
     statusText.textContent =
-      "El controlador de Flow todavía no está instalado.";
+      "Instrucciones enviadas a Google Flow.";
+
+  } catch (error) {
+    console.error(error);
+
+    statusText.textContent =
+      "No se encontró el controlador. Revisa content.js.";
   }
 });
 
-// Pausar
+// Pausar generación
 pauseBtn.addEventListener("click", async () => {
-  const tabs = await chrome.tabs.query({
-    active: true,
-    currentWindow: true
-  });
+  const tab = await getFlowTab();
+  if (!tab) return;
 
-  if (tabs[0]) {
-    chrome.tabs.sendMessage(tabs[0].id, {
+  try {
+    await chrome.tabs.sendMessage(tab.id, {
       action: "PAUSE_GENERATION"
-    }).catch(() => {});
-  }
+    });
 
-  statusText.textContent = "Solicitud de pausa enviada.";
+    statusText.textContent = "Solicitud de pausa enviada.";
+  } catch (error) {
+    statusText.textContent = "No se pudo pausar.";
+  }
 });
 
-// Detener
+// Detener generación
 stopBtn.addEventListener("click", async () => {
-  const tabs = await chrome.tabs.query({
-    active: true,
-    currentWindow: true
-  });
+  const tab = await getFlowTab();
+  if (!tab) return;
 
-  if (tabs[0]) {
-    chrome.tabs.sendMessage(tabs[0].id, {
+  try {
+    await chrome.tabs.sendMessage(tab.id, {
       action: "STOP_GENERATION"
-    }).catch(() => {});
-  }
+    });
 
-  statusText.textContent = "Solicitud de detención enviada.";
+    statusText.textContent = "Solicitud de detención enviada.";
+  } catch (error) {
+    statusText.textContent = "No se pudo detener.";
+  }
 });
 
 // Recuperar imagen guardada
