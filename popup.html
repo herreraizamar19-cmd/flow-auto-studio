@@ -1,0 +1,84 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FLOW AUTO STUDIO</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <div class="app">
+
+    <header>
+      <div class="logo">🎬</div>
+      <div>
+        <h1>FLOW AUTO STUDIO</h1>
+        <p>Generador automático de imágenes</p>
+      </div>
+    </header>
+
+    <section class="panel">
+      <h2>1. Imagen de referencia</h2>
+      <label for="referenceImage" class="upload">
+        <span>📷</span>
+        <strong>Seleccionar imagen</strong>
+        <small>Imagen del personaje principal</small>
+      </label>
+      <input type="file" id="referenceImage" accept="image/*" hidden>
+      <div id="imagePreview"></div>
+    </section>
+
+    <section class="panel">
+      <h2>2. Lista de prompts</h2>
+      <textarea id="prompts" placeholder="Pega aquí tus escenas:
+
+ESCENA 1
+Tu primer prompt...
+
+--------------------
+
+ESCENA 2
+Tu segundo prompt..."></textarea>
+
+      <div class="counter">
+        <span>Escenas detectadas</span>
+        <strong id="sceneCount">0</strong>
+      </div>
+
+      <button id="processBtn">Procesar escenas</button>
+    </section>
+
+    <section class="panel">
+      <h2>3. Generación automática</h2>
+
+      <div class="progress">
+        <div id="progressBar"></div>
+      </div>
+
+      <p id="status">Esperando instrucciones...</p>
+
+      <div class="controls">
+        <button id="startBtn">▶ Iniciar</button>
+        <button id="pauseBtn">Ⅱ Pausar</button>
+        <button id="stopBtn">■ Detener</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>4. Escenas</h2>
+      <div id="sceneList">
+        Todavía no hay escenas procesadas.
+      </div>
+    </section>
+
+    <footer>
+      FLOW AUTO STUDIO · Versión 1.0
+    </footer>
+
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
