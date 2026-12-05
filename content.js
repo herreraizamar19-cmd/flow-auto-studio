@@ -296,13 +296,6 @@ async function generateScenes(scenes, referenceImage) {
   try {
     const total = scenes.length;
 
-    if (referenceImage) {
-      sendProgress(2, "Preparando imagen de referencia...");
-
-      await uploadReference(referenceImage);
-      await addImageToPrompt();
-    }
-
     for (let i = 0; i < total; i++) {
       await waitWhilePaused();
 
@@ -321,11 +314,24 @@ async function generateScenes(scenes, referenceImage) {
         "Preparando escena " + (i + 1) + " de " + total
       );
 
-      // Registrar imágenes antes de generar.
       const previousIds = getExistingImageIds();
 
-      // Escribir la instrucción.
+      // Escribir la descripción de la escena.
       await writePrompt(prompt);
+
+      await waitWhilePaused();
+
+      // Volver a adjuntar la referencia en cada escena.
+      if (referenceImage) {
+        sendProgress(
+          progress,
+          "Adjuntando personaje de referencia a escena " +
+          (i + 1) + " de " + total
+        );
+
+        await uploadReference(referenceImage);
+        await addImageToPrompt();
+      }
 
       await waitWhilePaused();
 
@@ -334,10 +340,9 @@ async function generateScenes(scenes, referenceImage) {
         "Generando escena " + (i + 1) + " de " + total
       );
 
-      // Iniciar generación.
       await startFlowGeneration();
 
-      // Esperar hasta detectar una imagen nueva cargada.
+      // Esperar la nueva imagen antes de continuar.
       const newImageId = await waitForNewImage(previousIds);
 
       console.log(
