@@ -1,284 +1,440 @@
+console.log("FLOW AUTO STUDIO: controlador iniciado");
 
-let running = false;
-let paused = false;
-let stopped = false;
+let isRunning = false;
+let isPaused = false;
+let isStopped = false;
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-function findPromptBox() {
-  return document.querySelector(
-    'textarea[placeholder*="crear"],' +
-    'textarea[placeholder*="Crear"],' +
-    '[contenteditable="true"][data-placeholder*="crear"],' +
-    '[contenteditable="true"][role="textbox"]'
-  );
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function getPromptText() {
-  return findPromptBox();
-}
+async function waitForElement(selector, timeout = 20000) {
+  const start = Date.now();
 
-function setPrompt(element, value) {
-  element.focus();
-
-  if (element.tagName === "TEXTAREA") {
-    const setter = Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      "value"
-    ).set;
-
-    setter.call(element, value);
-  } else {
-    element.textContent = value;
+  while (Date.now() - start < timeout) {
+    const element = document.querySelector(selector);
+    if (element) return element;
+    await sleep(300);
   }
 
-  element.dispatchEvent(new InputEvent("input", {
-    bubbles: true,
-    inputType: "insertText",
-    data: value
-  }));
-
-  element.dispatchEvent(new Event("change", {
-    bubbles: true
-  }));
+  throw new Error("No se encontró el elemento: " + selector);
 }
 
-function imageFromDataURL(dataURL) {
-  const parts = dataURL.split(",");
+function sendProgress(progress, message) {
+  chrome.runtime.sendMessage({
+    action: "GENERATION_PROGRESS",
+    progress,
+    message
+  });
+}
+
+function base64ToFile(dataUrl, filename) {
+  const parts = dataUrl.split(",");
   const mime = parts[0].match(/:(.*?);/)[1];
   const binary = atob(parts[1]);
-
   const bytes = new Uint8Array(binary.length);
 
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
 
-  return new File([bytes], "referencia.jpg", {
-    type: mime
-  });
+  return new File([bytes], filename, { type: mime });
 }
 
-async function attachReference(dataURL) {
-  const file = imageFromDataURL(dataURL);
+async function openIngredientsMenu() {
+  const button = await waitForElement(
+    'button[aria-label="Agregar ingredientes al cuadro de instrucción"]'
+  );
 
-  let input = [...document.querySelectorAll('input[type="file"]')]
-    .find(el => !el.disabled &&
-      (!el.accept || /image|\*/i.test(el.accept)));
+  button.click();
+  await sleep(800);
+}
 
-  if (!input) {
-    const plus = [...document.querySelectorAll("button")]
-      .find(b => /añadir|agregar|add|adjuntar/i.test(
-        (b.getAttribute("aria-label") || "") + " " +
-        (b.title || "")
-      ));
+async function openUpload() {
+  const uploadText = await waitForElement("span.upload-text");
 
-    if (plus) {
-      plus.click();
-      await sleep(700);
-    }
-
-    const upload = [...document.querySelectorAll("button,[role='menuitem']")]
-      .find(el => /subir contenido|upload/i.test(el.innerText || ""));
-
-    if (upload) {
-      upload.click();
-      await sleep(700);
-    }
-
-    input = [...document.querySelectorAll('input[type="file"]')]
-      .find(el => !el.disabled &&
-        (!el.accept || /image|\*/i.test(el.accept)));
+  if (
+    uploadText.textContent.trim() !==
+    "Subir contenido multimedia"
+  ) {
+    throw new Error("No se encontró la opción de subir contenido.");
   }
 
-  if (!input) {
-    throw new Error(
-      "No se encontró el selector de imágenes de Google Flow."
-    );
+  uploadText.click();
+  await sleep(1000);
+}
+
+async function uploadReference(dataUrl) {
+  if (!dataUrl) {
+    throw new Error("No se recibió la imagen de referencia.");
   }
+
+  const file = base64ToFile(
+    dataUrl,
+    "FLOW_AUTO_STUDIO_referencia.jpg"
+  );
+
+  await openIngredientsMenu();
+  await openUpload();
+
+  const input = await waitForElement('input[type="file"]');
 
   const transfer = new DataTransfer();
   transfer.items.add(file);
-
   input.files = transfer.files;
 
-  input.dispatchEvent(new Event("input", {
-    bubbles: true
-  }));
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
 
-  input.dispatchEvent(new Event("change", {
-    bubbles: true
-  }));
-
-  await sleep(2500);
+  return true;
 }
 
-function findGenerateButton(prompt) {
-  let parent = prompt;
+async function waitForEnabledAddButton(timeout = 30000) {
+  const start = Date.now();
 
-  for (let i = 0; i < 7 && parent; i++) {
-    const buttons = [...parent.querySelectorAll("button")]
-      .filter(b => !b.disabled && b.offsetWidth > 0);
-
-    if (buttons.length) {
-      return buttons[buttons.length - 1];
-    }
-
-    parent = parent.parentElement;
-  }
-
-  return null;
-}
-
-async function waitUntilReady() {
-  let seconds = 0;
-
-  while (seconds < 180) {
-    if (stopped) return false;
-
-    while (paused && !stopped) {
-      await sleep(500);
-    }
-
-    const busy = document.querySelector(
-      '[aria-busy="true"], [role="progressbar"]'
+  while (Date.now() - start < timeout) {
+    const button = document.querySelector(
+      "button.detail-add-to-prompt-btn"
     );
 
-    const busyText = /generando|creando imagen|processing|generating/i
-      .test(document.body.innerText);
+    if (
+      button &&
+      !button.disabled &&
+      button.getAttribute("aria-disabled") !== "true" &&
+      button.getBoundingClientRect().width > 0
+    ) {
+      const label = button.querySelector(".mdc-button__label");
 
-    if (!busy && !busyText && seconds >= 30) {
-      return true;
+      if (label?.textContent.trim() === "Agregar a la instrucción") {
+        return button;
+      }
     }
 
-    await sleep(1000);
-    seconds++;
+    await sleep(500);
   }
 
   throw new Error(
-    "No se pudo confirmar que terminó la generación."
+    "Google Flow no habilitó el botón para agregar la imagen."
   );
 }
 
-async function notifyProgress(current, total, status) {
-  chrome.runtime.sendMessage({
-    action: "GENERATION_PROGRESS",
-    current,
-    total,
-    status
-  }).catch(() => {});
-}
+async function addImageToPrompt() {
+  const button = await waitForEnabledAddButton();
 
-async function generateScenes(data) {
-  if (running) return;
+  button.click();
+  await sleep(2000);
 
-  running = true;
-  paused = false;
-  stopped = false;
-
-  try {
-    const total = data.scenes.length;
-
-    for (let i = 0; i < total; i++) {
-      if (stopped) break;
-
-      while (paused && !stopped) {
-        await sleep(500);
-      }
-
-      const scene = data.scenes[i];
-
-      await notifyProgress(
-        i + 1,
-        total,
-        `Preparando escena ${scene.number}`
-      );
-
-      // Adjuntar imagen de referencia
-      await attachReference(data.referenceImage);
-
-      if (stopped) break;
-
-      // Localizar cuadro del prompt
-      const promptBox = getPromptText();
-
-      if (!promptBox) {
-        throw new Error("No se encontró el cuadro del prompt.");
-      }
-
-      // Introducir prompt
-      setPrompt(promptBox, scene.prompt);
-
-      await sleep(1000);
-
-      // Localizar botón de generación
-      const generateButton = findGenerateButton(promptBox);
-
-      if (!generateButton) {
-        throw new Error("No se encontró el botón Generar.");
-      }
-
-      // Enviar escena
-      generateButton.click();
-
-      await notifyProgress(
-        i + 1,
-        total,
-        `Generando escena ${scene.number}`
-      );
-
-      // Esperar resultado antes de continuar
-      await waitUntilReady();
-
-      await notifyProgress(
-        i + 1,
-        total,
-        `Escena ${scene.number} procesada`
-      );
-
-      await sleep(3000);
-    }
-
-    await notifyProgress(
-      total,
-      total,
-      stopped ? "Proceso detenido." : "Proceso terminado."
+  if (document.querySelector("button.detail-add-to-prompt-btn")) {
+    throw new Error(
+      "No se pudo confirmar que la imagen fue agregada."
     );
-
-  } catch (error) {
-    console.error("FLOW AUTO STUDIO:", error);
-
-    await notifyProgress(
-      0,
-      data.scenes.length,
-      "Error: " + error.message
-    );
-
-  } finally {
-    running = false;
-    paused = false;
-  }
-}
-
-// Recibir órdenes desde popup.js
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-
-  if (message.action === "START_GENERATION") {
-    generateScenes(message);
-
-    sendResponse({ success: true });
-  }
-
-  if (message.action === "PAUSE_GENERATION") {
-    paused = true;
-    sendResponse({ success: true });
-  }
-
-  if (message.action === "STOP_GENERATION") {
-    stopped = true;
-    paused = false;
-    sendResponse({ success: true });
   }
 
   return true;
-});
+}
+
+async function writePrompt(prompt) {
+  if (!prompt || !prompt.trim()) {
+    throw new Error("La escena no contiene instrucciones.");
+  }
+
+  const editor = await waitForElement(
+    'div.ProseMirror[contenteditable="true"]'
+  );
+
+  editor.focus();
+
+  document.execCommand("selectAll", false, null);
+  document.execCommand("delete", false, null);
+
+  const inserted = document.execCommand(
+    "insertText",
+    false,
+    prompt.trim()
+  );
+
+  if (!inserted || !editor.innerText.trim()) {
+    throw new Error(
+      "No se pudo escribir la escena en Google Flow."
+    );
+  }
+
+  await sleep(2000);
+
+  if (!editor.innerText.trim()) {
+    throw new Error(
+      "El texto de la escena no quedó insertado."
+    );
+  }
+
+  return true;
+}
+
+async function startFlowGeneration() {
+  const button = await waitForElement(
+    'button[aria-label="Iniciar generación"]'
+  );
+
+  if (
+    button.disabled ||
+    button.getAttribute("aria-disabled") === "true"
+  ) {
+    throw new Error(
+      "El botón de generación sigue deshabilitado."
+    );
+  }
+
+  const rect = button.getBoundingClientRect();
+
+  if (rect.width === 0 || rect.height === 0) {
+    throw new Error("El botón de generación no está visible.");
+  }
+
+  const x = Math.round(rect.left + rect.width / 2);
+  const y = Math.round(rect.top + rect.height / 2);
+
+  await new Promise((resolve, reject) => {
+    chrome.runtime.sendMessage(
+      {
+        action: "FLOW_REAL_CLICK",
+        x,
+        y
+      },
+      response => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+          return;
+        }
+
+        if (!response?.success) {
+          reject(new Error(
+            response?.error || "Chrome no pudo realizar el clic."
+          ));
+          return;
+        }
+
+        resolve(response);
+      }
+    );
+  });
+
+  await sleep(1500);
+
+  return true;
+}
+
+function getExistingImageIds() {
+  return new Set(
+    [...document.querySelectorAll("img.image[data-media-id]")]
+      .map(img => img.dataset.mediaId)
+  );
+}
+
+async function waitForNewImage(previousIds, timeout = 180000) {
+  const start = Date.now();
+
+  while (Date.now() - start < timeout) {
+    if (isStopped) {
+      throw new Error("Proceso detenido.");
+    }
+
+    await waitWhilePaused();
+
+    const newImages = [
+      ...document.querySelectorAll("img.image[data-media-id]")
+    ].filter(img =>
+      !previousIds.has(img.dataset.mediaId)
+    );
+
+    const loadedImage = newImages.find(img =>
+      img.complete &&
+      img.naturalWidth > 0 &&
+      img.naturalHeight > 0
+    );
+
+    if (loadedImage) {
+      return loadedImage.dataset.mediaId;
+    }
+
+    await sleep(1000);
+  }
+
+  throw new Error(
+    "No apareció una imagen nueva dentro del tiempo de espera."
+  );
+}
+
+function getScenePrompt(scene) {
+  return typeof scene === "string"
+    ? scene
+    : scene?.prompt || scene?.text || "";
+}
+
+async function waitWhilePaused() {
+  while (isPaused && !isStopped) {
+    await sleep(300);
+  }
+
+  if (isStopped) {
+    throw new Error("Proceso detenido.");
+  }
+}
+
+async function generateScenes(scenes, referenceImage) {
+  if (isRunning) {
+    throw new Error("Ya existe un proceso en ejecución.");
+  }
+
+  if (!Array.isArray(scenes) || scenes.length === 0) {
+    throw new Error("No se recibieron escenas.");
+  }
+
+  isRunning = true;
+  isPaused = false;
+  isStopped = false;
+
+  try {
+    const total = scenes.length;
+
+    if (referenceImage) {
+      sendProgress(2, "Preparando imagen de referencia...");
+
+      await uploadReference(referenceImage);
+      await addImageToPrompt();
+    }
+
+    for (let i = 0; i < total; i++) {
+      await waitWhilePaused();
+
+      const prompt = getScenePrompt(scenes[i]);
+
+      if (!prompt.trim()) {
+        throw new Error(
+          "La escena " + (i + 1) + " está vacía."
+        );
+      }
+
+      const progress = Math.round((i / total) * 100);
+
+      sendProgress(
+        progress,
+        "Preparando escena " + (i + 1) + " de " + total
+      );
+
+      // Registrar imágenes antes de generar.
+      const previousIds = getExistingImageIds();
+
+      // Escribir la instrucción.
+      await writePrompt(prompt);
+
+      await waitWhilePaused();
+
+      sendProgress(
+        progress,
+        "Generando escena " + (i + 1) + " de " + total
+      );
+
+      // Iniciar generación.
+      await startFlowGeneration();
+
+      // Esperar hasta detectar una imagen nueva cargada.
+      const newImageId = await waitForNewImage(previousIds);
+
+      console.log(
+        "FLOW AUTO STUDIO: imagen nueva detectada:",
+        newImageId
+      );
+
+      sendProgress(
+        Math.round(((i + 1) / total) * 100),
+        "Escena " + (i + 1) + " de " + total + " completada."
+      );
+
+      await sleep(1500);
+    }
+
+    sendProgress(100, "Todas las escenas han terminado.");
+
+    chrome.runtime.sendMessage({
+      action: "GENERATION_COMPLETE",
+      total
+    });
+
+    return {
+      success: true,
+      message: "Todas las escenas fueron procesadas.",
+      total
+    };
+
+  } finally {
+    isRunning = false;
+  }
+}
+
+chrome.runtime.onMessage.addListener(
+  (message, sender, sendResponse) => {
+
+    if (message.action === "PING") {
+      sendResponse({
+        success: true,
+        loaded: true,
+        page: location.href
+      });
+      return true;
+    }
+
+    if (message.action === "START_GENERATION") {
+      generateScenes(
+        message.scenes,
+        message.referenceImage
+      )
+        .then(result => sendResponse(result))
+        .catch(error => {
+          console.error("FLOW AUTO STUDIO:", error);
+
+          sendProgress(0, "Error: " + error.message);
+
+          sendResponse({
+            success: false,
+            error: error.message
+          });
+        });
+
+      return true;
+    }
+
+    if (message.action === "PAUSE_GENERATION") {
+      isPaused = true;
+
+      sendResponse({
+        success: true,
+        message: "Proceso pausado."
+      });
+
+      return true;
+    }
+
+    if (message.action === "RESUME_GENERATION") {
+      isPaused = false;
+
+      sendResponse({
+        success: true,
+        message: "Proceso reanudado."
+      });
+
+      return true;
+    }
+
+    if (message.action === "STOP_GENERATION") {
+      isStopped = true;
+      isPaused = false;
+
+      sendResponse({
+        success: true,
+        message: "Proceso detenido."
+      });
+
+      return true;
+    }
+  }
+);
